@@ -16,6 +16,7 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.SerialName
@@ -230,6 +231,11 @@ interface RealDebridApi {
 // announce when casting it. Far lighter than streaming a raw 4K original to a renderer.
 data class StreamLink(val url: String, val contentType: String)
 
+private const val FILE_LIST_ATTEMPTS = 10
+private const val FILE_LIST_INTERVAL_MS = 1_500L
+
+const val HLS_CONTENT_TYPE = "application/x-mpegURL"
+
 interface RealDebridOAuthApi {
     @GET("device/code")
     suspend fun requestDeviceCode(@Query("client_id") clientId: String, @Query("new_credentials") newCredentials: String = "yes"): DeviceCodeResponse
@@ -384,6 +390,26 @@ class DebbieRepository @Inject constructor(
         return api.addMagnet(requireSession().authHeader(), magnet.trim()).also { cachedTorrents = emptyList() }
     }
 
+    // Adds a torrent and starts it without a detour through the file picker. A torrent that is
+    // already in the account is reused, because Real-Debrid would otherwise list it twice.
+    suspend fun addAndStart(magnet: String, hash: String): String {
+        torrents(force = true).firstOrNull { it.hash.equals(hash, ignoreCase = true) && !isError(it.status) }?.let { return it.id }
+        val id = addMagnet(magnet).id
+        // Real-Debrid first has to fetch the file list. If that takes long, the detail
+        // screen shows the status and offers the file picker once the list is there.
+        repeat(FILE_LIST_ATTEMPTS) {
+            val torrent = api.getTorrentInfo(requireSession().authHeader(), id)
+            if (isNeedsAction(torrent.status)) {
+                val response = api.selectTorrentFiles(requireSession().authHeader(), id, playableFileIds(torrent.files))
+                if (!response.isSuccessful) throw retrofit2.HttpException(response)
+                return id
+            }
+            if (torrent.status != "magnet_conversion") return id
+            delay(FILE_LIST_INTERVAL_MS)
+        }
+        return id
+    }
+
     suspend fun addTorrentFile(uri: Uri): AddTorrentResponse {
         val temp = File.createTempFile("debbie-upload", ".torrent", context.cacheDir)
         context.contentResolver.openInputStream(uri).use { input ->
@@ -449,15 +475,17 @@ class DebbieRepository @Inject constructor(
     // Ask Real-Debrid to transcode a file id and return a progressive MP4 URL capped at a
     // sane resolution, so casting a 4K original doesn't peg the renderer's bandwidth. Prefer
     // progressive MP4 (plays on both Chromecast and DLNA); HLS/DASH are last resorts.
-    suspend fun streamLink(id: String): StreamLink? {
+    // The in-app player asks for HLS first because, unlike the live MP4, it can be seeked.
+    suspend fun streamLink(id: String, preferHls: Boolean = false): StreamLink? {
         val transcode = api.transcode(requireSession().authHeader(), id)
+        val hls = (transcode["apple"] as? kotlinx.serialization.json.JsonObject)?.let { pickQuality(it) }
+            ?.let { StreamLink(it, HLS_CONTENT_TYPE) }
+        if (preferHls && hls != null) return hls
         val mp4 = (transcode["liveMP4"] as? kotlinx.serialization.json.JsonObject)?.let { pickQuality(it) }
         if (mp4 != null) return StreamLink(mp4, "video/mp4")
         val webm = (transcode["h264WebM"] as? kotlinx.serialization.json.JsonObject)?.let { pickQuality(it) }
         if (webm != null) return StreamLink(webm, "video/webm")
-        val hls = (transcode["apple"] as? kotlinx.serialization.json.JsonObject)?.let { pickQuality(it) }
-        if (hls != null) return StreamLink(hls, "application/x-mpegURL")
-        return null
+        return hls
     }
 
     // Prefer a capped resolution (lighter = less buffering) over the full-res transcode.
@@ -513,7 +541,7 @@ fun statusLabel(status: String): String = when (status) {
     "downloading" -> "Downloading"
     "queued" -> "Queued"
     "waiting_files_selection" -> "Needs files"
-    "magnet_resolved" -> "Resolving"
+    "magnet_conversion", "magnet_resolved" -> "Resolving"
     "magnet_error" -> "Magnet error"
     "virus" -> "Virus detected"
     "dead" -> "Dead"
@@ -568,6 +596,36 @@ fun premiumDaysLeft(expirationIso: String?, today: LocalDate = LocalDate.now()):
     if (expirationIso == null) return 0
     val expiration = Instant.parse(expirationIso).atZone(ZoneId.systemDefault()).toLocalDate()
     return kotlin.math.max(0, java.time.temporal.ChronoUnit.DAYS.between(today, expiration).toInt())
+}
+
+// Videos and their subtitles, without samples. Falls back to everything for other torrents.
+fun playableFileIds(files: List<RealDebridTorrentFile>): String {
+    val videos = files.filter { normalizedCastContentType(null, it.path)?.startsWith("video/") == true }
+    val fullVideos = videos.filterNot { Regex("\\bsample\\b", RegexOption.IGNORE_CASE).containsMatchIn(it.path) }.ifEmpty { videos }
+    if (fullVideos.isEmpty()) return "all"
+    val subtitles = files.filter { subtitleMimeType(it.path) != null }
+    return (fullVideos + subtitles).map { it.id }.sorted().joinToString(",")
+}
+
+fun realDebridErrorMessage(error: Throwable, fallback: String): String {
+    if (error is java.io.IOException) return "Can't reach Real-Debrid. Check your connection."
+    val http = error as? retrofit2.HttpException ?: return error.message ?: fallback
+    return realDebridErrorMessage(http.response()?.errorBody()?.string().orEmpty(), fallback)
+}
+
+fun realDebridErrorMessage(body: String, fallback: String): String {
+    val code = runCatching {
+        ((Json.parseToJsonElement(body) as kotlinx.serialization.json.JsonObject)["error_code"] as kotlinx.serialization.json.JsonPrimitive).content.toInt()
+    }.getOrNull()
+    return when (code) {
+        8 -> "Your Real-Debrid session has expired. Sign in again."
+        20 -> "This needs a premium Real-Debrid account."
+        21 -> "Too many active torrents on Real-Debrid. Wait for one to finish or delete one."
+        23, 36 -> "You have reached your Real-Debrid traffic limit."
+        34 -> "Too many requests to Real-Debrid. Wait a minute and try again."
+        35 -> "Real-Debrid blocks this torrent for copyright reasons."
+        else -> fallback
+    }
 }
 
 fun flattenDirectLinks(links: List<String>): List<String> = links.filter { it.isNotBlank() }.distinct()

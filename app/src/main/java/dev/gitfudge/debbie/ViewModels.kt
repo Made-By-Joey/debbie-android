@@ -144,7 +144,7 @@ class DashboardViewModel @Inject constructor(private val repository: DebbieRepos
             state.value = state.value.copy(showAdd = false, magnet = "", message = "Torrent added.")
             refresh()
         }.onFailure {
-            state.value = state.value.copy(message = it.message ?: "Could not add magnet.")
+            state.value = state.value.copy(message = realDebridErrorMessage(it, "Could not add magnet."))
         }
     }
 
@@ -239,7 +239,7 @@ class DetailViewModel @Inject constructor(
             val generated = repository.unrestrictLinks(links)
             state.value = state.value.copy(directLinks = generated, generating = false, message = null)
         }.onFailure {
-            state.value = state.value.copy(generating = false, message = it.message ?: "Could not generate links.")
+            state.value = state.value.copy(generating = false, message = realDebridErrorMessage(it, "Could not generate links."))
         }
     }
 
@@ -283,6 +283,7 @@ class AccountViewModel @Inject constructor(
     private val repository: DebbieRepository,
     private val auth: AuthRepository,
     private val settings: SettingsRepository,
+    private val progress: PlaybackProgressRepository,
 ) : ViewModel() {
     val state = MutableStateFlow(AccountState())
 
@@ -301,5 +302,8 @@ class AccountViewModel @Inject constructor(
 
     fun setDarkTheme(enabled: Boolean) = viewModelScope.launch { settings.setDarkTheme(enabled) }
     fun setAutoUnrestrict(enabled: Boolean) = viewModelScope.launch { settings.setAutoUnrestrict(enabled) }
-    fun disconnect() = auth.logout()
+    fun disconnect() {
+        progress.clear()
+        auth.logout()
+    }
 }

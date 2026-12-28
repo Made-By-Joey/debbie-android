@@ -63,6 +63,7 @@ import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.OpenInBrowser
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -150,8 +151,12 @@ fun DebbieApp(sessionVm: SessionViewModel = hiltViewModel()) {
             composable("dashboard") {
                 DashboardScreen(
                     openDetail = { nav.navigate("torrent/${it}") },
+                    openSearch = { nav.navigate("search") },
                     openAccount = { nav.navigate("account") },
                 )
+            }
+            composable("search") {
+                SearchScreen(back = { nav.popBackStack() }, openDetail = { nav.navigate("torrent/${it}") })
             }
             composable("account") { AccountScreen(settings = settings, back = { nav.popBackStack() }) }
             composable("torrent/{id}", arguments = listOf(navArgument("id") { type = NavType.StringType })) {
@@ -519,7 +524,7 @@ fun LoginNotice(content: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
-fun DashboardScreen(openDetail: (String) -> Unit, openAccount: () -> Unit, vm: DashboardViewModel = hiltViewModel()) {
+fun DashboardScreen(openDetail: (String) -> Unit, openSearch: () -> Unit, openAccount: () -> Unit, vm: DashboardViewModel = hiltViewModel()) {
     val state by vm.state.collectAsState()
     val torrents = state.torrents
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> uri?.let(vm::addTorrentFile) }
@@ -530,6 +535,7 @@ fun DashboardScreen(openDetail: (String) -> Unit, openAccount: () -> Unit, vm: D
                 subtitle = LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE, MMM d", Locale.US)),
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = openSearch) { Icon(Icons.Outlined.Search, "Search") }
                     IconButton(onClick = { vm.showAdd(true) }) { Icon(Icons.Outlined.Add, "Add") }
                     IconButton(onClick = openAccount) { Icon(Icons.Outlined.AccountCircle, "Account") }
                 }
@@ -539,7 +545,7 @@ fun DashboardScreen(openDetail: (String) -> Unit, openAccount: () -> Unit, vm: D
         item { Text("Recent torrents", style = MaterialTheme.typography.titleMedium) }
         if (torrents.isEmpty()) {
             if (state.loading) items(4) { TorrentSkeletonRow(home = true) }
-            else item { HomeEmptyState("No torrents", state.error ?: "Add a magnet or torrent file to begin.") }
+            else item { HomeEmptyState("No torrents", state.error ?: "Search, or add a magnet or torrent file to begin.") }
         }
         items(torrents, key = { it.id }) { torrent ->
             HomeTorrentRow(torrent, onClick = { openDetail(torrent.id) })
@@ -715,7 +721,11 @@ fun DetailScreen(back: () -> Unit, vm: DetailViewModel = hiltViewModel()) {
                 if (state.directLinks.isNotEmpty()) {
                     item { SectionHeader("Direct links", "${state.directLinks.size}") }
                     items(state.directLinks, key = { link -> link.download }) { link ->
-                        DownloadRow(link) { media -> castMedia = media }
+                        DownloadRow(
+                            link,
+                            onPlay = { media -> playMedia(context, link, media, state.directLinks) },
+                            onCast = { media -> castMedia = media },
+                        )
                     }
                     if (state.directLinks.size > 1) {
                         item {
@@ -1004,7 +1014,7 @@ fun TorrentFileRow(file: RealDebridTorrentFile) {
 // actions pinned right. Replaces the tall Size/Host KeyValue card so the list
 // reads as a dense instrument readout instead of three cards per screen.
 @Composable
-fun DownloadRow(download: RealDebridDownload, onCast: (CastableMedia) -> Unit) {
+fun DownloadRow(download: RealDebridDownload, onPlay: (CastableMedia) -> Unit, onCast: (CastableMedia) -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -1028,7 +1038,7 @@ fun DownloadRow(download: RealDebridDownload, onCast: (CastableMedia) -> Unit) {
                 Text(download.host, fontFamily = JetBrainsMono, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .6f), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-        DirectLinkActions(download.download, download.asCastableMedia(), onCast)
+        DirectLinkActions(download.download, download.asCastableMedia(), onPlay, onCast)
     }
 }
 
@@ -1074,12 +1084,17 @@ fun ToggleRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
 }
 
 @Composable
-fun DirectLinkActions(link: String, castableMedia: CastableMedia?, onCast: (CastableMedia) -> Unit) {
+fun DirectLinkActions(
+    link: String,
+    castableMedia: CastableMedia?,
+    onPlay: (CastableMedia) -> Unit,
+    onCast: (CastableMedia) -> Unit,
+) {
     val context = LocalContext.current
     val iconTint = MaterialTheme.colorScheme.onSurface
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         castableMedia?.let { media ->
-            IconButton(onClick = { openInPlayer(context, media.url, media.contentType) }) { Icon(Icons.Outlined.PlayArrow, "Play", tint = iconTint) }
+            IconButton(onClick = { onPlay(media) }) { Icon(Icons.Outlined.PlayArrow, "Play", tint = iconTint) }
             IconButton(onClick = { onCast(media) }) { Icon(Icons.Outlined.Cast, "Cast", tint = iconTint) }
         }
         IconButton(onClick = { copyText(context, link) }) { Icon(Icons.Outlined.ContentCopy, "Copy", tint = iconTint) }
@@ -1252,6 +1267,15 @@ fun copyText(context: Context, value: String) {
 
 fun openUrl(context: Context, url: String) {
     context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+}
+
+// Video plays inside Debbie; audio still goes to the user's own music player.
+fun playMedia(context: Context, download: RealDebridDownload, media: CastableMedia, siblings: List<RealDebridDownload>) {
+    if (media.kind == CastMediaKind.Video) {
+        context.startActivity(PlayerActivity.intent(context, playbackRequest(download, media, siblings)))
+    } else {
+        openInPlayer(context, media.url, media.contentType)
+    }
 }
 
 fun openInPlayer(context: Context, url: String, contentType: String) {
