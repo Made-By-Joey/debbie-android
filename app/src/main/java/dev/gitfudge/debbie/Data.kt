@@ -1,6 +1,7 @@
 package dev.gitfudge.debbie
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.net.Uri
 import androidx.core.content.edit
 import androidx.datastore.core.DataStore
@@ -42,6 +43,8 @@ import retrofit2.http.Part
 import retrofit2.http.Path
 import retrofit2.http.Query
 import java.io.File
+import java.io.IOException
+import java.security.GeneralSecurityException
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -52,6 +55,9 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore("debbie")
+
+// Also named in res/xml/data_extraction_rules.xml and backup_rules.xml.
+private const val SESSION_PREFS = "debbie_secure_session"
 
 const val RD_CLIENT_ID = "X245A4XAIBGVM"
 private const val DEVICE_GRANT = "http://oauth.net/grant_type/device/1.0"
@@ -271,9 +277,24 @@ sealed interface DeviceLoginPoll {
 
 @Singleton
 class SecureSessionStore @Inject constructor(@ApplicationContext context: Context, private val json: Json) {
-    private val prefs = EncryptedSharedPreferences.create(
+    private val prefs = try {
+        openPrefs(context)
+    } catch (_: GeneralSecurityException) {
+        discardAndReopen(context)
+    } catch (_: IOException) {
+        discardAndReopen(context)
+    }
+
+    // A login restored from a backup of an earlier install can't be decrypted, because its
+    // key stayed behind. Dropping it means signing in again instead of crashing at launch.
+    private fun discardAndReopen(context: Context): SharedPreferences {
+        context.deleteSharedPreferences(SESSION_PREFS)
+        return openPrefs(context)
+    }
+
+    private fun openPrefs(context: Context): SharedPreferences = EncryptedSharedPreferences.create(
         context,
-        "debbie_secure_session",
+        SESSION_PREFS,
         MasterKey.Builder(context).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build(),
         EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
         EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
