@@ -230,6 +230,8 @@ interface RealDebridApi {
 // announce when casting it. Far lighter than streaming a raw 4K original to a renderer.
 data class StreamLink(val url: String, val contentType: String)
 
+const val HLS_CONTENT_TYPE = "application/x-mpegURL"
+
 interface RealDebridOAuthApi {
     @GET("device/code")
     suspend fun requestDeviceCode(@Query("client_id") clientId: String, @Query("new_credentials") newCredentials: String = "yes"): DeviceCodeResponse
@@ -449,15 +451,17 @@ class DebbieRepository @Inject constructor(
     // Ask Real-Debrid to transcode a file id and return a progressive MP4 URL capped at a
     // sane resolution, so casting a 4K original doesn't peg the renderer's bandwidth. Prefer
     // progressive MP4 (plays on both Chromecast and DLNA); HLS/DASH are last resorts.
-    suspend fun streamLink(id: String): StreamLink? {
+    // The in-app player asks for HLS first because, unlike the live MP4, it can be seeked.
+    suspend fun streamLink(id: String, preferHls: Boolean = false): StreamLink? {
         val transcode = api.transcode(requireSession().authHeader(), id)
+        val hls = (transcode["apple"] as? kotlinx.serialization.json.JsonObject)?.let { pickQuality(it) }
+            ?.let { StreamLink(it, HLS_CONTENT_TYPE) }
+        if (preferHls && hls != null) return hls
         val mp4 = (transcode["liveMP4"] as? kotlinx.serialization.json.JsonObject)?.let { pickQuality(it) }
         if (mp4 != null) return StreamLink(mp4, "video/mp4")
         val webm = (transcode["h264WebM"] as? kotlinx.serialization.json.JsonObject)?.let { pickQuality(it) }
         if (webm != null) return StreamLink(webm, "video/webm")
-        val hls = (transcode["apple"] as? kotlinx.serialization.json.JsonObject)?.let { pickQuality(it) }
-        if (hls != null) return StreamLink(hls, "application/x-mpegURL")
-        return null
+        return hls
     }
 
     // Prefer a capped resolution (lighter = less buffering) over the full-res transcode.

@@ -283,6 +283,7 @@ class AccountViewModel @Inject constructor(
     private val repository: DebbieRepository,
     private val auth: AuthRepository,
     private val settings: SettingsRepository,
+    private val progress: PlaybackProgressRepository,
 ) : ViewModel() {
     val state = MutableStateFlow(AccountState())
 
@@ -301,5 +302,8 @@ class AccountViewModel @Inject constructor(
 
     fun setDarkTheme(enabled: Boolean) = viewModelScope.launch { settings.setDarkTheme(enabled) }
     fun setAutoUnrestrict(enabled: Boolean) = viewModelScope.launch { settings.setAutoUnrestrict(enabled) }
-    fun disconnect() = auth.logout()
+    fun disconnect() {
+        progress.clear()
+        auth.logout()
+    }
 }
