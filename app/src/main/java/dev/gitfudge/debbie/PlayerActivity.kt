@@ -23,6 +23,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -51,6 +52,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.DefaultTimeBar
 import androidx.media3.ui.PlayerView
 import dagger.hilt.android.AndroidEntryPoint
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -145,6 +147,7 @@ class PlayerActivity : FragmentActivity() {
                 val state by vm.state.collectAsState()
                 PlayerScreen(
                     title = vm.request.title,
+                    url = vm.request.url,
                     player = player,
                     state = state,
                     canConvert = vm.canConvert && !state.converted,
@@ -277,6 +280,7 @@ fun playbackErrorMessage(errorCode: Int): String = when (errorCode) {
 @Composable
 private fun PlayerScreen(
     title: String,
+    url: String,
     player: Player?,
     state: PlayerState,
     canConvert: Boolean,
@@ -287,6 +291,8 @@ private fun PlayerScreen(
     onContinue: () -> Unit,
 ) {
     var controlsVisible by remember { mutableStateOf(true) }
+    val previewer = remember(url) { SeekPreviewer(url) }
+    DisposableEffect(previewer) { onDispose { previewer.release() } }
     val problem = state.problem
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         AndroidView(
@@ -299,6 +305,15 @@ private fun PlayerScreen(
                     setControllerVisibilityListener(
                         PlayerView.ControllerVisibilityListener { controlsVisible = it == View.VISIBLE },
                     )
+                    findViewById<DefaultTimeBar>(androidx.media3.ui.R.id.exo_progress)
+                        ?.showPreviews(
+                            previewer,
+                            durationMs = { this.player?.duration ?: 0L },
+                            // The picture can cover the play and skip buttons, so they step aside.
+                            onDragging = { dragging ->
+                                findViewById<View>(androidx.media3.ui.R.id.exo_center_controls)?.visibility = if (dragging) View.INVISIBLE else View.VISIBLE
+                            },
+                        )
                 }
             },
             update = {
@@ -317,6 +332,7 @@ private fun PlayerScreen(
                 Text(title, color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
+        SeekPreviewOverlay(previewer)
         if (problem != null) {
             Box(Modifier.align(Alignment.Center).widthIn(max = 420.dp).padding(top = 48.dp)) {
                 DebbieCard {
