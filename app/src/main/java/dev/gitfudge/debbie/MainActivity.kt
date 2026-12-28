@@ -63,6 +63,7 @@ import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.OpenInBrowser
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -150,8 +151,12 @@ fun DebbieApp(sessionVm: SessionViewModel = hiltViewModel()) {
             composable("dashboard") {
                 DashboardScreen(
                     openDetail = { nav.navigate("torrent/${it}") },
+                    openSearch = { nav.navigate("search") },
                     openAccount = { nav.navigate("account") },
                 )
+            }
+            composable("search") {
+                SearchScreen(back = { nav.popBackStack() }, openDetail = { nav.navigate("torrent/${it}") })
             }
             composable("account") { AccountScreen(settings = settings, back = { nav.popBackStack() }) }
             composable("torrent/{id}", arguments = listOf(navArgument("id") { type = NavType.StringType })) {
@@ -519,7 +524,7 @@ fun LoginNotice(content: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
-fun DashboardScreen(openDetail: (String) -> Unit, openAccount: () -> Unit, vm: DashboardViewModel = hiltViewModel()) {
+fun DashboardScreen(openDetail: (String) -> Unit, openSearch: () -> Unit, openAccount: () -> Unit, vm: DashboardViewModel = hiltViewModel()) {
     val state by vm.state.collectAsState()
     val torrents = state.torrents
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> uri?.let(vm::addTorrentFile) }
@@ -530,6 +535,7 @@ fun DashboardScreen(openDetail: (String) -> Unit, openAccount: () -> Unit, vm: D
                 subtitle = LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE, MMM d", Locale.US)),
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = openSearch) { Icon(Icons.Outlined.Search, "Search") }
                     IconButton(onClick = { vm.showAdd(true) }) { Icon(Icons.Outlined.Add, "Add") }
                     IconButton(onClick = openAccount) { Icon(Icons.Outlined.AccountCircle, "Account") }
                 }
@@ -539,7 +545,7 @@ fun DashboardScreen(openDetail: (String) -> Unit, openAccount: () -> Unit, vm: D
         item { Text("Recent torrents", style = MaterialTheme.typography.titleMedium) }
         if (torrents.isEmpty()) {
             if (state.loading) items(4) { TorrentSkeletonRow(home = true) }
-            else item { HomeEmptyState("No torrents", state.error ?: "Add a magnet or torrent file to begin.") }
+            else item { HomeEmptyState("No torrents", state.error ?: "Search, or add a magnet or torrent file to begin.") }
         }
         items(torrents, key = { it.id }) { torrent ->
             HomeTorrentRow(torrent, onClick = { openDetail(torrent.id) })
