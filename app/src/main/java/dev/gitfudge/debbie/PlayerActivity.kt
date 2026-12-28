@@ -98,7 +98,9 @@ class PlayerViewModel @Inject constructor(
 
     fun savePosition(positionMs: Long, durationMs: Long) {
         this.positionMs = if (isFinished(positionMs, durationMs)) 0L else positionMs
-        progress.save(PlaybackProgress(request.key, request.title, positionMs, durationMs, System.currentTimeMillis()))
+        progress.save(
+            PlaybackProgress(request.key, request.title, positionMs, durationMs, System.currentTimeMillis(), request.torrentId, request.fileId),
+        )
     }
 
     fun report(problem: PlayerProblem?) = state.update { it.copy(problem = problem) }

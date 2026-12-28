@@ -47,8 +47,8 @@ import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Login
@@ -59,6 +59,8 @@ import androidx.compose.material.icons.outlined.Cast
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.OpenInBrowser
 import androidx.compose.material.icons.outlined.PlayArrow
@@ -68,6 +70,9 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.MaterialTheme
@@ -87,10 +92,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -111,9 +119,6 @@ import com.google.android.gms.cast.framework.CastContext
 import com.google.android.gms.cast.framework.CastSession
 import com.google.android.gms.cast.framework.SessionManagerListener
 import dagger.hilt.android.AndroidEntryPoint
-import java.time.LocalDate
-import java.time.format.DateTimeFormatter
-import java.util.Locale
 import kotlinx.coroutines.launch
 
 @AndroidEntryPoint
@@ -135,33 +140,73 @@ fun DebbieApp(sessionVm: SessionViewModel = hiltViewModel()) {
         val currentRoute = backStackEntry?.destination?.route
         LaunchedEffect(session, currentRoute) {
             when {
-                session != null && currentRoute in setOf("welcome", "login") -> nav.navigate("dashboard") { popUpTo(0) }
+                session != null && currentRoute in setOf("welcome", "login") -> nav.navigate("home") { popUpTo(0) }
                 session == null && currentRoute != null && currentRoute !in setOf("welcome", "login") -> nav.navigate("welcome") { popUpTo(0) }
             }
         }
-        NavHost(navController = nav, startDestination = if (session == null) "welcome" else "dashboard") {
-            composable("welcome") {
-                WelcomeScreen(
-                    darkTheme = settings.darkTheme,
-                    onToggleTheme = { sessionVm.setDarkTheme(!settings.darkTheme) },
-                    onSignIn = { nav.navigate("login") },
-                )
+        Column(Modifier.fillMaxSize()) {
+            NavHost(navController = nav, startDestination = if (session == null) "welcome" else "home", modifier = Modifier.weight(1f)) {
+                composable("welcome") {
+                    WelcomeScreen(
+                        darkTheme = settings.darkTheme,
+                        onToggleTheme = { sessionVm.setDarkTheme(!settings.darkTheme) },
+                        onSignIn = { nav.navigate("login") },
+                    )
+                }
+                composable("login") { LoginScreen() }
+                composable("home") {
+                    HomeScreen(
+                        openTitle = { nav.navigate("title/${Uri.encode(it)}") },
+                        openSearch = { nav.openTab("search") },
+                        openAccount = { nav.openTab("account") },
+                    )
+                }
+                composable("title/{key}", arguments = listOf(navArgument("key") { type = NavType.StringType })) {
+                    TitleScreen(back = { nav.popBackStack() })
+                }
+                composable("search") { SearchScreen(openDetail = { nav.navigate("torrent/${it}") }) }
+                composable("torrents") { DashboardScreen(openDetail = { nav.navigate("torrent/${it}") }) }
+                composable("account") { AccountScreen(settings = settings) }
+                composable("torrent/{id}", arguments = listOf(navArgument("id") { type = NavType.StringType })) {
+                    DetailScreen(back = { nav.popBackStack() })
+                }
             }
-            composable("login") { LoginScreen() }
-            composable("dashboard") {
-                DashboardScreen(
-                    openDetail = { nav.navigate("torrent/${it}") },
-                    openSearch = { nav.navigate("search") },
-                    openAccount = { nav.navigate("account") },
-                )
-            }
-            composable("search") {
-                SearchScreen(back = { nav.popBackStack() }, openDetail = { nav.navigate("torrent/${it}") })
-            }
-            composable("account") { AccountScreen(settings = settings, back = { nav.popBackStack() }) }
-            composable("torrent/{id}", arguments = listOf(navArgument("id") { type = NavType.StringType })) {
-                DetailScreen(back = { nav.popBackStack() })
-            }
+            if (currentRoute in Tab.entries.map { it.route }) TabBar(currentRoute) { nav.openTab(it.route) }
+        }
+    }
+}
+
+enum class Tab(val route: String, val label: String, val icon: ImageVector) {
+    Home("home", "Home", Icons.Outlined.Home),
+    Search("search", "Search", Icons.Outlined.Search),
+    Torrents("torrents", "Torrents", Icons.Outlined.Download),
+    Account("account", "Account", Icons.Outlined.AccountCircle),
+}
+
+// Keeps one copy of each tab, so Back always leads to Home and then out of the app.
+private fun NavHostController.openTab(route: String) = navigate(route) {
+    popUpTo("home") { saveState = true }
+    launchSingleTop = true
+    restoreState = true
+}
+
+@Composable
+private fun TabBar(currentRoute: String?, onSelect: (Tab) -> Unit) {
+    NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+        Tab.entries.forEach { tab ->
+            NavigationBarItem(
+                selected = tab.route == currentRoute,
+                onClick = { onSelect(tab) },
+                icon = { Icon(tab.icon, null) },
+                label = { Text(tab.label, fontSize = 12.sp) },
+                colors = NavigationBarItemDefaults.colors(
+                    selectedIconColor = MaterialTheme.colorScheme.primary,
+                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                    indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = .16f),
+                    unselectedIconColor = MaterialTheme.colorScheme.onSurface.copy(alpha = .6f),
+                    unselectedTextColor = MaterialTheme.colorScheme.onSurface.copy(alpha = .6f),
+                ),
+            )
         }
     }
 }
@@ -214,37 +259,37 @@ fun WelcomeScreen(darkTheme: Boolean, onToggleTheme: () -> Unit, onSignIn: () ->
                 Box(
                     Modifier
                         .size(if (tightHeight) 48.dp else 56.dp)
-                        .border(1.dp, MaterialTheme.colorScheme.onSurface, RoundedCornerShape(0.dp)),
+                        .border(1.dp, MaterialTheme.colorScheme.onSurface, CardShape),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(Icons.Outlined.AutoAwesome, "Debbie", modifier = Modifier.size(24.dp), tint = MaterialTheme.colorScheme.onSurface)
                 }
                 Text(
-                    "Real-Debrid,\nkept tidy.",
+                    "Your films and\nseries, in one\nplace.",
                     style = TextStyle(
                         color = MaterialTheme.colorScheme.onSurface,
-                        fontFamily = JetBrainsMono,
+                        fontFamily = AppFont,
                         fontSize = headlineSize,
                         lineHeight = headlineLine,
                         fontWeight = FontWeight.Bold,
                     ),
                 )
                 Text(
-                    "Debbie helps you add torrents, watch active transfers, and open ready downloads without digging through the Real-Debrid site.",
+                    "Debbie turns your Real-Debrid account into a media center: find torrents, let Real-Debrid fetch them, and watch.",
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = .72f),
-                    fontFamily = JetBrainsMono,
+                    fontFamily = AppFont,
                     fontSize = if (tightHeight) 13.sp else 15.sp,
                     lineHeight = if (tightHeight) 19.sp else 24.sp,
                 )
             }
             Spacer(Modifier.height(if (tightHeight) 18.dp else 28.dp))
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                WelcomePoint("Add magnet links and torrent files")
-                WelcomePoint("Track active, ready, and stuck transfers")
+                WelcomePoint("Pick up where you left off")
+                WelcomePoint("Search, or add your own magnet links")
                 WelcomePoint("Keep tokens private on this device")
             }
             Spacer(Modifier.height(if (tightHeight) 16.dp else 24.dp))
-            LoginPrimaryButton(text = "SIGN IN", onClick = onSignIn, enabled = true)
+            LoginPrimaryButton(text = "Sign in", onClick = onSignIn, enabled = true)
         }
     }
 }
@@ -252,12 +297,12 @@ fun WelcomeScreen(darkTheme: Boolean, onToggleTheme: () -> Unit, onSignIn: () ->
 @Composable
 fun WelcomePoint(text: String) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(7.dp).background(MaterialTheme.colorScheme.onSurface))
+        Box(Modifier.size(7.dp).background(MaterialTheme.colorScheme.primary, PillShape))
         Spacer(Modifier.width(12.dp))
         Text(
             text,
             color = MaterialTheme.colorScheme.onSurface.copy(alpha = .72f),
-            fontFamily = JetBrainsMono,
+            fontFamily = AppFont,
             fontSize = 13.sp,
             lineHeight = 18.sp,
         )
@@ -333,7 +378,7 @@ fun LoginScreen(vm: LoginViewModel = hiltViewModel()) {
                     "Sign in.\nWe stay out\nof your way.",
                     style = TextStyle(
                         color = MaterialTheme.colorScheme.onSurface,
-                        fontFamily = JetBrainsMono,
+                        fontFamily = AppFont,
                         fontSize = headlineSize,
                         lineHeight = headlineLine,
                         fontWeight = FontWeight.Bold,
@@ -342,7 +387,7 @@ fun LoginScreen(vm: LoginViewModel = hiltViewModel()) {
                 Text(
                     "Pick OAuth for a scoped device login, or paste a private API token. Debbie stores the bearer token in encrypted storage.",
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = .72f),
-                    fontFamily = JetBrainsMono,
+                    fontFamily = AppFont,
                     fontSize = bodySize,
                     lineHeight = bodyLine,
                 )
@@ -372,16 +417,16 @@ fun LoginScreen(vm: LoginViewModel = hiltViewModel()) {
                 Spacer(Modifier.height(12.dp))
                 LoginNotice {
                     KeyValue("Code", device.userCode)
-                    Text(device.verificationUrl, maxLines = 1, overflow = TextOverflow.Ellipsis, fontFamily = JetBrainsMono, fontSize = 13.sp)
+                    Text(device.verificationUrl, maxLines = 1, overflow = TextOverflow.Ellipsis, fontFamily = AppFont, fontSize = 13.sp)
                 }
             }
             Spacer(Modifier.height(if (tightHeight) 10.dp else 16.dp))
             LoginPrimaryButton(
                 text = when {
-                    tightHeight && state.mode == LoginMode.OAuth -> "CONTINUE"
-                    tightHeight -> "CONNECT"
-                    state.mode == LoginMode.OAuth -> "CONTINUE WITH REAL-DEBRID"
-                    else -> "CONNECT WITH API KEY"
+                    tightHeight && state.mode == LoginMode.OAuth -> "Continue"
+                    tightHeight -> "Connect"
+                    state.mode == LoginMode.OAuth -> "Continue with Real-Debrid"
+                    else -> "Connect with API key"
                 },
                 onClick = { if (state.mode == LoginMode.OAuth) vm.startDeviceLogin() else vm.loginWithApiKey() },
                 enabled = !state.busy && (state.mode == LoginMode.OAuth || state.apiKey.isNotBlank()),
@@ -389,10 +434,10 @@ fun LoginScreen(vm: LoginViewModel = hiltViewModel()) {
             if (!tightHeight) {
                 Spacer(Modifier.height(20.dp))
                 Text(
-                    "PREMIUM SUBSCRIPTION REQUIRED",
+                    "Premium subscription required",
                     modifier = Modifier.fillMaxWidth(),
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = .6f),
-                    fontFamily = JetBrainsMono,
+                    fontFamily = AppFont,
                     fontWeight = FontWeight.Bold,
                     fontSize = if (compactWidth) 11.sp else 12.sp,
                 )
@@ -408,8 +453,8 @@ fun LoginScreen(vm: LoginViewModel = hiltViewModel()) {
 @Composable
 fun LoginBrand() {
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.width(15.dp).height(15.dp).background(MaterialTheme.colorScheme.onSurface))
-        Text("debbie", fontFamily = JetBrainsMono, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+        Box(Modifier.width(15.dp).height(15.dp).background(MaterialTheme.colorScheme.primary, PillShape))
+        Text("debbie", fontFamily = AppFont, fontWeight = FontWeight.Bold, fontSize = 18.sp)
     }
 }
 
@@ -418,7 +463,7 @@ fun LoginThemeToggle(darkTheme: Boolean, onToggle: () -> Unit) {
     Box(
         Modifier
             .size(48.dp)
-            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = .72f), RoundedCornerShape(0.dp))
+            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = .72f), CardShape)
             .clickable(onClick = onToggle),
         contentAlignment = Alignment.Center,
     ) {
@@ -436,13 +481,13 @@ fun LoginModeCard(title: String, subtitle: String, selected: Boolean, onClick: (
     val border = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outline.copy(alpha = .72f)
     Column(
         modifier
-            .border(1.dp, border, RoundedCornerShape(0.dp))
+            .border(1.dp, border, CardShape)
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Text(title, fontFamily = JetBrainsMono, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1)
-        Text(subtitle, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .6f), fontFamily = JetBrainsMono, fontSize = 12.sp, lineHeight = 16.sp)
+        Text(title, fontFamily = AppFont, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1)
+        Text(subtitle, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .6f), fontFamily = AppFont, fontSize = 12.sp, lineHeight = 16.sp)
     }
 }
 
@@ -451,14 +496,14 @@ fun LoginApiKeyInput(value: String, onValueChange: (String) -> Unit) {
     Column(
         Modifier
             .fillMaxWidth()
-            .border(1.dp, MaterialTheme.colorScheme.onSurface, RoundedCornerShape(0.dp))
+            .border(1.dp, MaterialTheme.colorScheme.onSurface, CardShape)
             .padding(horizontal = 12.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(
             "Private API token",
             color = MaterialTheme.colorScheme.onSurface.copy(alpha = .6f),
-            fontFamily = JetBrainsMono,
+            fontFamily = AppFont,
             fontSize = 12.sp,
             lineHeight = 16.sp,
         )
@@ -470,7 +515,7 @@ fun LoginApiKeyInput(value: String, onValueChange: (String) -> Unit) {
             cursorBrush = SolidColor(MaterialTheme.colorScheme.onSurface),
             textStyle = TextStyle(
                 color = MaterialTheme.colorScheme.onSurface,
-                fontFamily = JetBrainsMono,
+                fontFamily = AppFont,
                 fontSize = 14.sp,
                 lineHeight = 18.sp,
                 fontWeight = FontWeight.Bold,
@@ -481,7 +526,7 @@ fun LoginApiKeyInput(value: String, onValueChange: (String) -> Unit) {
                         Text(
                             "Paste token",
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = .4f),
-                            fontFamily = JetBrainsMono,
+                            fontFamily = AppFont,
                             fontSize = 14.sp,
                             lineHeight = 18.sp,
                         )
@@ -499,15 +544,15 @@ fun LoginPrimaryButton(text: String, onClick: () -> Unit, enabled: Boolean) {
         Modifier
             .fillMaxWidth()
             .alpha(if (enabled) 1f else .42f)
-            .background(MaterialTheme.colorScheme.onSurface)
+            .background(MaterialTheme.colorScheme.primary, CardShape)
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 18.dp, vertical = 14.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Icons.AutoMirrored.Outlined.Login, text, tint = MaterialTheme.colorScheme.background, modifier = Modifier.width(22.dp).height(22.dp))
+        Icon(Icons.AutoMirrored.Outlined.Login, text, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.width(22.dp).height(22.dp))
         Spacer(Modifier.width(12.dp))
-        Text(text, color = MaterialTheme.colorScheme.background, fontFamily = JetBrainsMono, fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1)
+        Text(text, color = MaterialTheme.colorScheme.onPrimary, fontFamily = AppFont, fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1)
     }
 }
 
@@ -516,7 +561,7 @@ fun LoginNotice(content: @Composable ColumnScope.() -> Unit) {
     Column(
         Modifier
             .fillMaxWidth()
-            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = .72f), RoundedCornerShape(0.dp))
+            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = .72f), CardShape)
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
         content = content,
@@ -524,25 +569,21 @@ fun LoginNotice(content: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
-fun DashboardScreen(openDetail: (String) -> Unit, openSearch: () -> Unit, openAccount: () -> Unit, vm: DashboardViewModel = hiltViewModel()) {
+fun DashboardScreen(openDetail: (String) -> Unit, vm: DashboardViewModel = hiltViewModel()) {
     val state by vm.state.collectAsState()
     val torrents = state.torrents
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> uri?.let(vm::addTorrentFile) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = screenPadding(WindowInsets.systemBars.asPaddingValues()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         item {
             ScreenHeader(
-                title = "Welcome, ${state.user?.username ?: "back"}",
-                subtitle = LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE, MMM d", Locale.US)),
+                title = "Torrents",
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = openSearch) { Icon(Icons.Outlined.Search, "Search") }
                     IconButton(onClick = { vm.showAdd(true) }) { Icon(Icons.Outlined.Add, "Add") }
-                    IconButton(onClick = openAccount) { Icon(Icons.Outlined.AccountCircle, "Account") }
                 }
             }
         }
         state.message?.let { item { HomeEmptyState("Notice", it) } }
-        item { Text("Recent torrents", style = MaterialTheme.typography.titleMedium) }
         if (torrents.isEmpty()) {
             if (state.loading) items(4) { TorrentSkeletonRow(home = true) }
             else item { HomeEmptyState("No torrents", state.error ?: "Search, or add a magnet or torrent file to begin.") }
@@ -555,7 +596,7 @@ fun DashboardScreen(openDetail: (String) -> Unit, openSearch: () -> Unit, openAc
         AlertDialog(
             onDismissRequest = { vm.showAdd(false) },
             containerColor = MaterialTheme.colorScheme.surface,
-            shape = RoundedCornerShape(0.dp),
+            shape = CardShape,
             title = { Text("Add torrent") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -593,8 +634,8 @@ fun HomeTorrentRow(torrent: RealDebridTorrent, onClick: () -> Unit) {
         Column(
             Modifier
                 .fillMaxWidth()
-                .background(MaterialTheme.colorScheme.surface)
-                .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = .72f), RoundedCornerShape(0.dp))
+                .background(MaterialTheme.colorScheme.surface, CardShape)
+                .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = .72f), CardShape)
                 .clickable(onClick = onClick)
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -604,8 +645,8 @@ fun HomeTorrentRow(torrent: RealDebridTorrent, onClick: () -> Unit) {
                 Pill(statusLabel(torrent.status), tone)
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(fmtSize(torrent.bytes), fontFamily = JetBrainsMono, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .6f))
-                Text(shortHash(torrent.hash), modifier = Modifier.weight(1f), fontFamily = JetBrainsMono, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .4f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(fmtSize(torrent.bytes), fontFamily = AppFont, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .6f))
+                Text(shortHash(torrent.hash), modifier = Modifier.weight(1f), fontFamily = AppFont, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .4f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Icon(Icons.Outlined.ChevronRight, "Open", tint = MaterialTheme.colorScheme.onSurface.copy(alpha = .4f), modifier = Modifier.size(20.dp))
             }
         }
@@ -695,7 +736,7 @@ fun DetailScreen(back: () -> Unit, vm: DetailViewModel = hiltViewModel()) {
                             DebbieCheckbox(checked = file.id in state.selectedFiles, onCheckedChange = { vm.toggleFile(file.id) }, accent = MaterialTheme.colorScheme.primary)
                             Column(Modifier.weight(1f)) {
                                 Text(file.path, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                Text(fmtSize(file.bytes), fontFamily = JetBrainsMono, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .6f))
+                                Text(fmtSize(file.bytes), fontFamily = AppFont, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .6f))
                             }
                         }
                     }
@@ -723,7 +764,7 @@ fun DetailScreen(back: () -> Unit, vm: DetailViewModel = hiltViewModel()) {
                     items(state.directLinks, key = { link -> link.download }) { link ->
                         DownloadRow(
                             link,
-                            onPlay = { media -> playMedia(context, link, media, state.directLinks) },
+                            onPlay = { media -> playMedia(context, it, link, media, state.directLinks) },
                             onCast = { media -> castMedia = media },
                         )
                     }
@@ -918,7 +959,7 @@ fun TorrentStatusBlock(t: RealDebridTorrentInfo) {
             if (isActive(t.status)) {
                 Text(
                     "${t.progress.toInt()}%",
-                    fontFamily = JetBrainsMono,
+                    fontFamily = AppFont,
                     fontWeight = FontWeight.Bold,
                     fontSize = 13.sp,
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = .72f),
@@ -937,7 +978,7 @@ fun TorrentStatusBlock(t: RealDebridTorrentInfo) {
             if (meta.isNotEmpty()) {
                 Text(
                     meta.joinToString("  ·  "),
-                    fontFamily = JetBrainsMono,
+                    fontFamily = AppFont,
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = .6f),
                 )
@@ -951,7 +992,7 @@ fun TorrentDetailsCard(t: RealDebridTorrentInfo) {
     DebbieCard {
         Text(
             t.filename,
-            fontFamily = JetBrainsMono,
+            fontFamily = AppFont,
             fontWeight = FontWeight.Bold,
             fontSize = 14.sp,
             lineHeight = 18.sp,
@@ -972,7 +1013,7 @@ fun SectionHeader(title: String, trailing: String) {
         Text(title, style = MaterialTheme.typography.titleMedium)
         Text(
             trailing,
-            fontFamily = JetBrainsMono,
+            fontFamily = AppFont,
             fontSize = 12.sp,
             color = MaterialTheme.colorScheme.onSurface.copy(alpha = .6f),
         )
@@ -988,8 +1029,8 @@ fun TorrentFileRow(file: RealDebridTorrentFile) {
     Row(
         Modifier
             .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surface)
-            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = .72f), RoundedCornerShape(0.dp))
+            .background(MaterialTheme.colorScheme.surface, CardShape)
+            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = .72f), CardShape)
             .padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1003,7 +1044,7 @@ fun TorrentFileRow(file: RealDebridTorrentFile) {
         )
         Text(
             fmtSize(file.bytes),
-            fontFamily = JetBrainsMono,
+            fontFamily = AppFont,
             fontSize = 12.sp,
             color = MaterialTheme.colorScheme.onSurface.copy(alpha = sizeAlpha),
         )
@@ -1018,8 +1059,8 @@ fun DownloadRow(download: RealDebridDownload, onPlay: (CastableMedia) -> Unit, o
     Row(
         Modifier
             .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surface)
-            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = .72f), RoundedCornerShape(0.dp))
+            .background(MaterialTheme.colorScheme.surface, CardShape)
+            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = .72f), CardShape)
             .padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1033,9 +1074,9 @@ fun DownloadRow(download: RealDebridDownload, onPlay: (CastableMedia) -> Unit, o
                 lineHeight = 20.sp,
             )
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(fmtSize(download.filesize), fontFamily = JetBrainsMono, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .72f))
-                Text("·", fontFamily = JetBrainsMono, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .4f))
-                Text(download.host, fontFamily = JetBrainsMono, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .6f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(fmtSize(download.filesize), fontFamily = AppFont, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .72f))
+                Text("·", fontFamily = AppFont, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .4f))
+                Text(download.host, fontFamily = AppFont, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .6f), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         DirectLinkActions(download.download, download.asCastableMedia(), onPlay, onCast)
@@ -1043,15 +1084,12 @@ fun DownloadRow(download: RealDebridDownload, onPlay: (CastableMedia) -> Unit, o
 }
 
 @Composable
-fun AccountScreen(settings: AppSettings, back: () -> Unit, vm: AccountViewModel = hiltViewModel()) {
+fun AccountScreen(settings: AppSettings, vm: AccountViewModel = hiltViewModel()) {
     val state by vm.state.collectAsState()
     val user = state.user
     LazyColumn(Modifier.fillMaxSize(), contentPadding = screenPadding(WindowInsets.systemBars.asPaddingValues()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
-            ScreenHeader(
-                "Account",
-                navigation = { IconButton(onClick = back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back") } },
-            )
+            ScreenHeader("Account")
         }
         item {
             DebbieCard {
@@ -1068,10 +1106,36 @@ fun AccountScreen(settings: AppSettings, back: () -> Unit, vm: AccountViewModel 
                 ToggleRow("Dark theme", settings.darkTheme, vm::setDarkTheme)
                 ToggleRow("Auto-unrestrict", settings.autoUnrestrict, vm::setAutoUnrestrict)
                 OpenButton("Real-Debrid", "https://real-debrid.com/")
-                DebbieButton("Disconnect", vm::disconnect, Modifier.fillMaxWidth())
+                DebbieOutlinedButton("Disconnect", vm::disconnect, Modifier.fillMaxWidth(), destructive = true)
             }
         }
+        item { PosterKeyCard(vm) }
         state.message?.let { item { EmptyState("Status", it) } }
+    }
+}
+
+@Composable
+private fun PosterKeyCard(vm: AccountViewModel) {
+    val saved by vm.tmdbKey.collectAsStateWithLifecycle()
+    val state by vm.state.collectAsState()
+    var key by remember(saved) { mutableStateOf(saved) }
+    DebbieCard {
+        Text("Posters", style = MaterialTheme.typography.titleMedium)
+        Text(
+            "Posters and descriptions come from TMDB. Create a free key in your TMDB account settings and paste it here. It stays on this device.",
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = .72f),
+        )
+        DebbieInput(key, { key = it }, "TMDB API key", visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            DebbieButton(if (state.checkingKey) "Checking" else "Save key", { vm.saveTmdbKey(key) }, Modifier.weight(1f), enabled = !state.checkingKey && key.trim() != saved)
+            Box(Modifier.weight(1f)) { OpenButton("Get a key", "https://www.themoviedb.org/settings/api") }
+        }
+        state.keyMessage?.let { Text(it, fontWeight = FontWeight.Bold) }
+        Text(
+            "This product uses the TMDB API but is not endorsed or certified by TMDB.",
+            fontSize = 12.sp,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = .6f),
+        )
     }
 }
 
@@ -1217,7 +1281,7 @@ fun CastRouteRow(route: MediaRouter.RouteInfo, selected: Boolean, onClick: () ->
     Row(
         Modifier
             .fillMaxWidth()
-            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = .72f), RoundedCornerShape(0.dp))
+            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = .72f), CardShape)
             .clickable(enabled = route.isEnabled, onClick = onClick)
             .padding(12.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1257,7 +1321,7 @@ fun castDeviceTypeLabel(deviceType: Int): String = when (deviceType) {
 @Composable
 fun OpenButton(label: String, url: String) {
     val context = LocalContext.current
-    DebbieButton(label, { openUrl(context, url) }, Modifier.fillMaxWidth())
+    DebbieOutlinedButton(label, { openUrl(context, url) }, Modifier.fillMaxWidth())
 }
 
 fun copyText(context: Context, value: String) {
@@ -1270,9 +1334,10 @@ fun openUrl(context: Context, url: String) {
 }
 
 // Video plays inside Debbie; audio still goes to the user's own music player.
-fun playMedia(context: Context, download: RealDebridDownload, media: CastableMedia, siblings: List<RealDebridDownload>) {
+fun playMedia(context: Context, torrent: RealDebridTorrentInfo, download: RealDebridDownload, media: CastableMedia, siblings: List<RealDebridDownload>) {
     if (media.kind == CastMediaKind.Video) {
-        context.startActivity(PlayerActivity.intent(context, playbackRequest(download, media, siblings)))
+        val file = torrent.files.firstOrNull { it.selected == 1 && it.path.substringAfterLast('/') == download.filename }
+        startPlayer(context, playbackRequest(download, media, siblings).copy(torrentId = torrent.id, fileId = file?.id))
     } else {
         openInPlayer(context, media.url, media.contentType)
     }
@@ -1325,8 +1390,8 @@ fun TorrentSkeletonRow(home: Boolean) {
     Column(
         Modifier
             .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surface)
-            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = .72f), RoundedCornerShape(0.dp))
+            .background(MaterialTheme.colorScheme.surface, CardShape)
+            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = .72f), CardShape)
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
