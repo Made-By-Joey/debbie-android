@@ -39,6 +39,9 @@ data class PlaybackRequest(
     val contentType: String,
     val sourceId: String? = null,
     val subtitles: List<SubtitleSource> = emptyList(),
+    // Where the file lives in the library. Null when it was played from a bare link.
+    val torrentId: String? = null,
+    val fileId: Int? = null,
 )
 
 @Serializable
@@ -48,6 +51,8 @@ data class PlaybackProgress(
     val positionMs: Long,
     val durationMs: Long,
     val updatedAt: Long,
+    val torrentId: String? = null,
+    val fileId: Int? = null,
 )
 
 fun playbackRequest(download: RealDebridDownload, media: CastableMedia, siblings: List<RealDebridDownload>) = PlaybackRequest(
@@ -63,15 +68,17 @@ fun playbackRequest(download: RealDebridDownload, media: CastableMedia, siblings
 // named after the episode do, so episode 2 never offers the subtitles of episode 1.
 fun subtitlesFor(video: RealDebridDownload, siblings: List<RealDebridDownload>): List<SubtitleSource> {
     val videoCount = siblings.filter { it.asCastableMedia()?.kind == CastMediaKind.Video }.distinctBy { it.link }.size
-    val videoName = video.filename.substringBeforeLast('.')
     return siblings.mapNotNull { file ->
         val mimeType = subtitleMimeType(file.filename) ?: return@mapNotNull null
-        val name = file.filename.substringBeforeLast('.')
-        val matches = name.equals(videoName, ignoreCase = true) ||
-            (name.startsWith(videoName, ignoreCase = true) && !name[videoName.length].isLetterOrDigit())
-        if (videoCount > 1 && !matches) return@mapNotNull null
-        SubtitleSource(file.download, file.filename, mimeType, subtitleLanguage(name))
+        if (videoCount > 1 && !subtitleMatches(video.filename, file.filename)) return@mapNotNull null
+        SubtitleSource(file.download, file.filename, mimeType, subtitleLanguage(file.filename.substringBeforeLast('.')))
     }
+}
+
+fun subtitleMatches(videoFilename: String, subtitleFilename: String): Boolean {
+    val video = videoFilename.substringBeforeLast('.')
+    val subtitle = subtitleFilename.substringBeforeLast('.')
+    return subtitle.equals(video, ignoreCase = true) || (subtitle.startsWith(video, ignoreCase = true) && !subtitle[video.length].isLetterOrDigit())
 }
 
 fun subtitleMimeType(filename: String): String? = when (filename.substringAfterLast('.', "").lowercase(Locale.US)) {

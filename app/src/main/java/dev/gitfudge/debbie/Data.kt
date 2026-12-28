@@ -17,8 +17,11 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -237,6 +240,7 @@ interface RealDebridApi {
 // announce when casting it. Far lighter than streaming a raw 4K original to a renderer.
 data class StreamLink(val url: String, val contentType: String)
 
+private const val MAX_SUBTITLE_FILES = 10
 private const val FILE_LIST_ATTEMPTS = 10
 private const val FILE_LIST_INTERVAL_MS = 1_500L
 
@@ -306,8 +310,17 @@ class SecureSessionStore @Inject constructor(@ApplicationContext context: Contex
         prefs.edit { putString("session", json.encodeToString(AuthSession.serializer(), session)) }
     }
 
+    // Signing out only forgets the login; the TMDB key belongs to the user, not the account.
     fun clear() {
-        prefs.edit { clear() }
+        prefs.edit { remove("session") }
+    }
+
+    private val _tmdbKey = MutableStateFlow(prefs.getString("tmdb_key", null).orEmpty())
+    val tmdbKey: StateFlow<String> = _tmdbKey
+
+    fun setTmdbKey(key: String) {
+        prefs.edit { putString("tmdb_key", key.trim()) }
+        _tmdbKey.value = key.trim()
     }
 }
 
@@ -317,7 +330,7 @@ class SettingsRepository @Inject constructor(@ApplicationContext context: Contex
     private val darkThemeKey = booleanPreferencesKey("dark_theme")
     private val autoUnrestrictKey = booleanPreferencesKey("auto_unrestrict")
 
-    val darkTheme: Flow<Boolean> = dataStore.data.map { it[darkThemeKey] ?: false }
+    val darkTheme: Flow<Boolean> = dataStore.data.map { it[darkThemeKey] ?: true }
     val autoUnrestrict: Flow<Boolean> = dataStore.data.map { it[autoUnrestrictKey] ?: false }
 
     suspend fun setDarkTheme(enabled: Boolean) = dataStore.edit { it[darkThemeKey] = enabled }
@@ -493,6 +506,34 @@ class DebbieRepository @Inject constructor(
         return generated.filter { it.download.isNotBlank() }.distinctBy { it.download }
     }
 
+    // Everything the player needs for one file of a torrent, including its subtitles.
+    suspend fun playback(torrentId: String, fileId: Int): PlaybackRequest {
+        val torrent = torrentInfo(torrentId)
+        val selected = torrent.files.filter { it.selected == 1 }
+        val video = selected.firstOrNull { it.id == fileId } ?: error("This file is no longer in the torrent.")
+        // Links follow the order of the selected files. If Real-Debrid packed the files
+        // into an archive the counts differ and there is nothing to stream.
+        check(torrent.links.size == selected.size) { "Real-Debrid packed this torrent into an archive. Open it under Torrents." }
+        val linkFor = selected.zip(torrent.links).associate { (file, link) -> file.id to link }
+        val download = unrestrictLinks(listOf(linkFor.getValue(video.id))).first()
+        val media = download.asCastableMedia() ?: error("This file is not a video.")
+        val videoNames = selected.map { it.path.substringAfterLast('/') }.filter { normalizedCastContentType(null, it)?.startsWith("video/") == true }
+        val subtitles = selected
+            .filter { subtitleMimeType(it.path) != null && (videoNames.size == 1 || subtitleMatches(video.path.substringAfterLast('/'), it.path.substringAfterLast('/'))) }
+            .take(MAX_SUBTITLE_FILES)
+            // A subtitle that fails to load is no reason to refuse the video.
+            .flatMap { file ->
+                try {
+                    unrestrictLinks(listOf(linkFor.getValue(file.id)))
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    emptyList()
+                }
+            }
+        return playbackRequest(download, media, listOf(download) + subtitles).copy(torrentId = torrentId, fileId = fileId)
+    }
+
     // Ask Real-Debrid to transcode a file id and return a progressive MP4 URL capped at a
     // sane resolution, so casting a 4K original doesn't peg the renderer's bandwidth. Prefer
     // progressive MP4 (plays on both Chromecast and DLNA); HLS/DASH are last resorts.
@@ -599,6 +640,7 @@ fun fmtTimeRel(isoString: String, now: Instant = Instant.now()): String {
     val hours = TimeUnit.MINUTES.toHours(mins)
     val days = TimeUnit.HOURS.toDays(hours)
     return when {
+        days >= 365 -> "${days / 365}y ago"
         days > 0 -> "${days}d ago"
         hours > 0 -> "${hours}h ago"
         mins > 0 -> "${mins}m ago"

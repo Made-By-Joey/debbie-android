@@ -15,13 +15,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -195,12 +190,12 @@ class SearchViewModel @Inject constructor(
 }
 
 @Composable
-fun SearchScreen(back: () -> Unit, openDetail: (String) -> Unit, vm: SearchViewModel = hiltViewModel()) {
+fun SearchScreen(openDetail: (String) -> Unit, vm: SearchViewModel = hiltViewModel()) {
     val state by vm.state.collectAsState()
     val keyboard = LocalSoftwareKeyboardController.current
     val insets = WindowInsets.systemBars.asPaddingValues()
     val submit = {
-        // Focus stays put: clearing it would send a hardware Enter key on to the Back button.
+        // Focus stays put: clearing it would send a hardware Enter key on to the next control.
         keyboard?.hide()
         vm.search()
     }
@@ -210,7 +205,7 @@ fun SearchScreen(back: () -> Unit, openDetail: (String) -> Unit, vm: SearchViewM
             Modifier.padding(start = 20.dp, end = 20.dp, top = insets.calculateTopPadding() + 24.dp, bottom = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            ScreenHeader("Search", navigation = { IconButton(onClick = back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back") } })
+            ScreenHeader("Search")
             DebbieInput(
                 state.query,
                 vm::setQuery,
@@ -255,8 +250,8 @@ private fun SearchResultRow(result: SearchResult, adding: Boolean, enabled: Bool
     Row(
         Modifier
             .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surface)
-            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = .72f), RoundedCornerShape(0.dp))
+            .background(MaterialTheme.colorScheme.surface, CardShape)
+            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = .72f), CardShape)
             .padding(12.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -265,7 +260,7 @@ private fun SearchResultRow(result: SearchResult, adding: Boolean, enabled: Bool
             Text(result.name, fontWeight = FontWeight.Bold, maxLines = 3, overflow = TextOverflow.Ellipsis, lineHeight = 20.sp)
             Text(
                 "${fmtSize(result.bytes)} · ${result.seeders} seeders · ${fmtTimeRel(Instant.ofEpochSecond(result.addedEpochSeconds).toString())}",
-                fontFamily = JetBrainsMono,
+                fontFamily = AppFont,
                 fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = .6f),
             )
